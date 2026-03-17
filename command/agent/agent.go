@@ -1076,6 +1076,7 @@ func convertClientConfig(agentConfig *Config) (*clientconfig.Config, error) {
 	conf.GCInodeUsageThreshold = agentConfig.Client.GCInodeUsageThreshold
 	conf.GCMaxAllocs = agentConfig.Client.GCMaxAllocs
 	conf.GCVolumesOnNodeGC = agentConfig.Client.GCVolumesOnNodeGC
+	conf.MaxConcurrentAllocStarts = agentConfig.Client.MaxConcurrentAllocStarts
 
 	if agentConfig.Client.NoHostUUID != nil {
 		conf.NoHostUUID = *agentConfig.Client.NoHostUUID

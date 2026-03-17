@@ -347,6 +347,11 @@ type ClientConfig struct {
 	// collector will allow.
 	GCParallelDestroys int `hcl:"gc_parallel_destroys"`
 
+	// MaxConcurrentAllocStarts limits the number of allocations that can
+	// simultaneously be in the startup phase (prerun hooks) on this client.
+	// A value of 0 means no limit.
+	MaxConcurrentAllocStarts int `hcl:"max_concurrent_alloc_starts"`
+
 	// GCDiskUsageThreshold is the disk usage threshold given as a percent
 	// beyond which the Nomad client triggers GC of terminal allocations
 	GCDiskUsageThreshold float64 `hcl:"gc_disk_usage_threshold"`
@@ -2902,6 +2907,9 @@ func (c *ClientConfig) Merge(b *ClientConfig) *ClientConfig {
 	}
 	if b.GCParallelDestroys != 0 {
 		result.GCParallelDestroys = b.GCParallelDestroys
+	}
+	if b.MaxConcurrentAllocStarts != 0 {
+		result.MaxConcurrentAllocStarts = b.MaxConcurrentAllocStarts
 	}
 	if b.GCDiskUsageThreshold != 0 {
 		result.GCDiskUsageThreshold = b.GCDiskUsageThreshold

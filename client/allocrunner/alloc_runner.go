@@ -228,6 +228,11 @@ type allocRunner struct {
 
 	// users manages a pool of dynamic workload users
 	users dynamic.Pool
+
+	// startedCh is closed when the alloc runner's startup phase (prerun
+	// hooks) is complete or the runner exits early. It may be nil.
+	startedCh     chan struct{}
+	startedOnce   sync.Once
 }
 
 // NewAllocRunner returns a new allocation runner.
@@ -273,6 +278,7 @@ func NewAllocRunner(config *config.AllocRunnerConfig) (interfaces.AllocRunner, e
 		hookResources:            cstructs.NewAllocHookResources(),
 		widsigner:                config.WIDSigner,
 		users:                    config.Users,
+		startedCh:                config.StartedCh,
 	}
 
 	// Create the logger based on the allocation ID
@@ -367,11 +373,22 @@ func (ar *allocRunner) WaitCh() <-chan struct{} {
 	return ar.waitCh
 }
 
+// signalStarted closes the startedCh channel exactly once to signal that
+// the startup phase (prerun hooks) is complete or will not occur.
+func (ar *allocRunner) signalStarted() {
+	if ar.startedCh != nil {
+		ar.startedOnce.Do(func() { close(ar.startedCh) })
+	}
+}
+
 // Run the AllocRunner. Starts tasks if the alloc is non-terminal and closes
 // WaitCh when it exits. Should be started in a goroutine.
 func (ar *allocRunner) Run() {
 	// Close the wait channel on return
 	defer close(ar.waitCh)
+
+	// Ensure startedCh is always closed, even on early exit paths.
+	defer ar.signalStarted()
 
 	// Start the task state update handler
 	go ar.handleTaskStateUpdates()
@@ -400,6 +417,10 @@ func (ar *allocRunner) Run() {
 			}
 		}
 	}
+
+	// Signal that the startup phase (prerun) is complete before blocking on
+	// tasks. This releases the concurrent alloc start semaphore in the client.
+	ar.signalStarted()
 
 	// Run the runners (blocks until they exit)
 	ar.runTasks()

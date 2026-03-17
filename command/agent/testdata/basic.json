@@ -95,6 +95,7 @@
       "gc_max_allocs": 50,
       "gc_parallel_destroys": 6,
       "gc_volumes_on_node_gc": true,
+      "max_concurrent_alloc_starts": 10,
       "host_volume": [
         {
           "tmp": [

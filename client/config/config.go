@@ -235,6 +235,11 @@ type Config struct {
 	// collector will allow.
 	GCParallelDestroys int
 
+	// MaxConcurrentAllocStarts limits the number of allocations that can
+	// simultaneously be in the startup phase (prerun hooks) on this client.
+	// A value of 0 means no limit.
+	MaxConcurrentAllocStarts int
+
 	// GCDiskUsageThreshold is the disk usage threshold given as a percent
 	// beyond which the Nomad client triggers GC of terminal allocations
 	GCDiskUsageThreshold float64

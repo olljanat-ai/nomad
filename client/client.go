@@ -203,6 +203,11 @@ type Client struct {
 	allocs    map[string]interfaces.AllocRunner
 	allocLock sync.RWMutex
 
+	// allocStartSem is a semaphore that limits the number of allocations
+	// simultaneously in the startup phase (prerun hooks). It is nil when no
+	// limit is configured (MaxConcurrentAllocStarts == 0).
+	allocStartSem chan struct{}
+
 	// allocrunnerFactory is the function called to create new allocrunners
 	allocrunnerFactory config.AllocRunnerFactory
 
@@ -588,6 +593,11 @@ func NewClient(cfg *config.Config, consulCatalog consul.CatalogAPI, consulProxie
 	}
 	c.garbageCollector = NewAllocGarbageCollector(c.logger, statsCollector, c, gcConfig)
 	go c.garbageCollector.Run()
+
+	// Setup the concurrent alloc start semaphore if a limit is configured
+	if cfg.MaxConcurrentAllocStarts > 0 {
+		c.allocStartSem = make(chan struct{}, cfg.MaxConcurrentAllocStarts)
+	}
 
 	// Set the preconfigured list of static servers
 	if len(cfg.Servers) > 0 {
@@ -1367,6 +1377,9 @@ func (c *Client) restoreState() error {
 		c.logger.Error("error restoring alloc", "error", err, "alloc_id", allocID)
 	}
 
+	// Track the startedCh per alloc ID for use when starting runners below.
+	allocStartedChs := make(map[string]chan struct{})
+
 	// Load each alloc back
 	for _, alloc := range allocs {
 
@@ -1393,6 +1406,14 @@ func (c *Client) restoreState() error {
 		// wait for servers to be contacted before proceeding with the
 		// restoration process.
 		arConf.ServersContactedCh = c.serversContactedCh
+
+		// Create a started channel if the concurrent alloc start limit is configured.
+		if c.allocStartSem != nil {
+			startedCh := make(chan struct{})
+			arConf.StartedCh = startedCh
+			allocStartedChs[alloc.ID] = startedCh
+		}
+
 		ar, err := c.allocrunnerFactory(arConf)
 		if err != nil {
 			c.logger.Error("error running alloc", "error", err, "alloc_id", alloc.ID)
@@ -1437,8 +1458,8 @@ func (c *Client) restoreState() error {
 
 	// All allocs restored successfully, run them!
 	c.allocLock.Lock()
-	for _, ar := range c.allocs {
-		go ar.Run()
+	for id, ar := range c.allocs {
+		c.startAlloc(ar, allocStartedChs[id])
 	}
 	c.allocLock.Unlock()
 	return nil
@@ -2959,6 +2980,14 @@ func (c *Client) addAlloc(alloc *structs.Allocation, migrateToken string) error 
 	prevAllocWatcher, prevAllocMigrator := allocwatcher.NewAllocWatcher(watcherConfig)
 
 	arConf := c.newAllocRunnerConfig(alloc, prevAllocWatcher, prevAllocMigrator)
+
+	// Create a started channel if the concurrent alloc start limit is configured.
+	var startedCh chan struct{}
+	if c.allocStartSem != nil {
+		startedCh = make(chan struct{})
+		arConf.StartedCh = startedCh
+	}
+
 	ar, err := c.allocrunnerFactory(arConf)
 	if err != nil {
 		return err
@@ -2970,8 +2999,39 @@ func (c *Client) addAlloc(alloc *structs.Allocation, migrateToken string) error 
 	// Maybe mark the alloc for halt on missing server heartbeats
 	c.heartbeatStop.allocHook(alloc)
 
-	go ar.Run()
+	c.startAlloc(ar, startedCh)
 	return nil
+}
+
+// startAlloc starts an alloc runner in a goroutine, respecting the concurrent
+// alloc start semaphore. If the semaphore is nil (no limit configured), the
+// runner is started immediately without acquiring any semaphore.
+//
+// The startedCh channel is closed by the alloc runner when its startup phase
+// (prerun hooks) completes, which signals this function to release the
+// semaphore slot.
+func (c *Client) startAlloc(ar interfaces.AllocRunner, startedCh <-chan struct{}) {
+	if c.allocStartSem == nil || startedCh == nil {
+		go ar.Run()
+		return
+	}
+	go func() {
+		// Acquire the semaphore before starting the allocation.
+		select {
+		case c.allocStartSem <- struct{}{}:
+		case <-c.shutdownCh:
+			return
+		}
+		// Release the semaphore when the startup phase completes.
+		go func() {
+			select {
+			case <-startedCh:
+			case <-c.shutdownCh:
+			}
+			<-c.allocStartSem
+		}()
+		ar.Run()
+	}()
 }
 
 // allocRunnerConfig returns a new AllocRunnerConfig that can be used to start

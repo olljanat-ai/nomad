@@ -126,6 +126,12 @@ type AllocRunnerConfig struct {
 
 	// Users manages a pool of dynamic workload users
 	Users dynamic.Pool
+
+	// StartedCh is closed by the alloc runner once the startup phase
+	// (prerun hooks) is complete or the runner exits early. This is used
+	// by the client to release the concurrent alloc start semaphore.
+	// If nil, no signal is sent.
+	StartedCh chan struct{}
 }
 
 // PrevAllocWatcher allows AllocRunners to wait for a previous allocation to

@@ -96,6 +96,7 @@ client {
   gc_inode_usage_threshold = 91
   gc_max_allocs            = 50
   gc_volumes_on_node_gc    = true
+  max_concurrent_alloc_starts = 10
   no_host_uuid             = false
   disable_remote_exec      = true
 

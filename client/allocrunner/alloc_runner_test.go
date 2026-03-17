@@ -2720,3 +2720,74 @@ func (h *allocPostrunHook) Postrun() error {
 	h.ran = true
 	return h.err
 }
+
+// TestAllocRunner_StartedCh verifies that the StartedCh channel configured in
+// AllocRunnerConfig is closed after the prerun phase completes, allowing the
+// client to release the concurrent alloc start semaphore.
+func TestAllocRunner_StartedCh(t *testing.T) {
+	ci.Parallel(t)
+
+	alloc := mock.BatchAlloc()
+
+	conf, cleanup := testAllocRunnerConfig(t, alloc)
+	defer cleanup()
+
+	// Create the started channel and attach it to the config.
+	startedCh := make(chan struct{})
+	conf.StartedCh = startedCh
+
+	ar, err := NewAllocRunner(conf)
+	must.NoError(t, err)
+	go ar.Run()
+	defer destroy(ar)
+
+	// startedCh must be closed after prerun completes (before or when tasks start).
+	select {
+	case <-startedCh:
+		// startedCh was closed as expected.
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for StartedCh to be closed after prerun")
+	}
+}
+
+// TestAllocRunner_StartedCh_AlwaysClosed verifies that StartedCh is always
+// closed when Run() returns, even if the alloc completes without running tasks
+// (e.g., terminal alloc).
+func TestAllocRunner_StartedCh_AlwaysClosed(t *testing.T) {
+	ci.Parallel(t)
+
+	alloc := mock.BatchAlloc()
+	// Force the alloc to be terminal so prerun is skipped.
+	alloc.DesiredStatus = structs.AllocDesiredStatusStop
+	alloc.ClientStatus = structs.AllocClientStatusComplete
+
+	conf, cleanup := testAllocRunnerConfig(t, alloc)
+	defer cleanup()
+
+	startedCh := make(chan struct{})
+	conf.StartedCh = startedCh
+
+	ar, err := NewAllocRunner(conf)
+	must.NoError(t, err)
+
+	// Run synchronously; Run() should return quickly for a terminal alloc.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ar.Run()
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for Run() to return for terminal alloc")
+	}
+
+	// startedCh must be closed even when prerun is skipped.
+	select {
+	case <-startedCh:
+		// startedCh was closed as expected.
+	default:
+		t.Fatal("StartedCh was not closed after Run() returned for terminal alloc")
+	}
+}
